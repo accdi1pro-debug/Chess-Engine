@@ -17,6 +17,7 @@ public class Board{
 
     public static long atackSquares = 0x0000_0000_0000_0000L ;
     public static long captureSquares = 0x0000_0000_0000_0000L ;
+    public static long move;
 
     //boards for each combined pieces by color
     public static long whiteBoard ;

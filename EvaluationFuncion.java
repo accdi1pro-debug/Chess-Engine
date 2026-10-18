@@ -7,7 +7,12 @@ public class EvaluationFuncion {
     public static final int ROOK_VALUE = 500;
     public static final int QUEEN_VALUE = 900;
     public static final int KING_VALUE = 1000;
-    public static final int PST_MULTIPLIER = 100;
+    public static final int PST_MULTIPLIER = 1;
+
+    public static final int PASSED_PAWN_BONUS = 20; 
+    public static final int ISOLATED_PAWN_PENALTY = -15;
+    public static final int ROOK_OPEN_FILE_BONUS = 25;
+    public static final int ROOK_SEMI_OPEN_FILE_BONUS = 15;
 
     private long board = 0L;
 
@@ -24,11 +29,13 @@ public class EvaluationFuncion {
     private final int[] blackPawnsPerFile = new int[8];
 
 
+
     public static int Evaluate(){
         return new EvaluationFuncion().evaluate();
     }
 
     private int evaluate(){
+
         if (movementManager.won == 1) {
             return 9_000_000;
         }
@@ -50,108 +57,100 @@ public class EvaluationFuncion {
         java.util.Arrays.fill(whitePawnsPerFile, 0);
         java.util.Arrays.fill(blackPawnsPerFile, 0);
         
-        for (int i=0; i<64; i++){
-            if (((board >>> i) & 1L)==1){
-                int piece = returnPiece(i);
-                Board.atackSquares = 0L;
-                Board.captureSquares =0L;
-                if (piece < 7) {
-                    switch (piece) {
-                        case 1 -> {
-                            whiteScores += PAWN_VALUE + PAWN_PQT[63 - i] * PST_MULTIPLIER;
-                            overlapedPawns(i);
-                            movementManager.WPMouvement(i);
+        long previousAtackSquares = Board.atackSquares;
+        long previousCaptureSquares = Board.captureSquares;
+        try {
+            for (int i=0; i<64; i++){
+                if (((board >>> i) & 1L)==1){
+                    int piece = returnPiece(i);
+                    Board.atackSquares = 0L;
+                    Board.captureSquares = 0L;
+                    if (piece < 7) {
+                        switch (piece) {
+                            case 1 -> {
+                                whiteScores += PAWN_VALUE + PAWN_PQT[63 - i] * PST_MULTIPLIER;
+                                overlapedPawns(i);
+                            }
+                            case 2 -> whiteScores += BISHOP_VALUE + BISHOP_PQT[63 - i] * PST_MULTIPLIER;
+                            case 3 -> whiteScores += ROOK_VALUE + ROOK_MG_PQT[63 - i] * PST_MULTIPLIER;
+                            case 4 -> whiteScores += QUEEN_VALUE + QUEEN_MG_PQT[63 - i] * PST_MULTIPLIER;
+                            case 5 -> whiteScores += KNIGHT_VALUE + KNIGHT_PQT[63 - i] * PST_MULTIPLIER;
+                            case 6 -> {
+                                int phase = getGamePhaseScore();
+                                whiteScores += KING_VALUE + getKingScore(i, true, phase) * PST_MULTIPLIER;
+                            }
+                            default -> { }
                         }
-                        case 2 -> {
-                            whiteScores += BISHOP_VALUE + BISHOP_PQT[63 - i] * PST_MULTIPLIER;
-                            movementManager.WBMouvement(i);
-                        }
-                        case 3 -> {
-                            whiteScores += ROOK_VALUE + ROOK_MG_PQT[63 - i] * PST_MULTIPLIER;
-                            movementManager.WRMouvement(i);
-                        }
-                        case 4 -> {
-                            whiteScores += QUEEN_VALUE + QUEEN_MG_PQT[63 - i] * PST_MULTIPLIER;
-                            movementManager.WQMouvement(i);
-                        }
-                        case 5 -> {
-                            whiteScores += KNIGHT_VALUE + KNIGHT_PQT[63 - i] * PST_MULTIPLIER;
-                            movementManager.WKNMovement(i);
-                        }
-                        case 6 -> {
-                            whiteScores += KING_VALUE + KING_MIDDLE_GAME_PQT[63 - i] * PST_MULTIPLIER;
-                            movementManager.WKMovement(i);
-                        }
-                        default -> { }
-                    }
 
-                    whiteAtackSquaresCount += Long.bitCount(Board.atackSquares);
-                    whiteCapureSquaresCount += Long.bitCount(Board.captureSquares);
-                } else {
-                    switch (piece) {
-                        case 7 -> {
-                            blackScores += PAWN_VALUE + PAWN_PQT[i] * PST_MULTIPLIER;
-                            BoverlapedPawns(i);
-                            movementManager.BPMouvement(i);
+                        generateMovement(piece, i);
+                        whiteAtackSquaresCount += Long.bitCount(Board.atackSquares);
+                        whiteCapureSquaresCount += Long.bitCount(Board.captureSquares);
+                    } else {
+                        switch (piece) {
+                            case 7 -> {
+                                blackScores += PAWN_VALUE + PAWN_PQT[i] * PST_MULTIPLIER;
+                                BoverlapedPawns(i);
+                            }
+                            case 8 -> blackScores += BISHOP_VALUE + BISHOP_PQT[i] * PST_MULTIPLIER;
+                            case 9 -> blackScores += ROOK_VALUE + ROOK_MG_PQT[i] * PST_MULTIPLIER;
+                            case 10 -> blackScores += QUEEN_VALUE + QUEEN_MG_PQT[i] * PST_MULTIPLIER;
+                            case 11 -> blackScores += KNIGHT_VALUE + KNIGHT_PQT[i] * PST_MULTIPLIER;
+                            case 12 -> {
+                                int phase = getGamePhaseScore();
+                                blackScores += KING_VALUE + getKingScore(i, false, phase) * PST_MULTIPLIER;
+                            }
+                            default -> { }
                         }
-                        case 8 -> {
-                            blackScores += BISHOP_VALUE + BISHOP_PQT[i] * PST_MULTIPLIER;
-                            movementManager.BBMouvement(i);
-                        }
-                        case 9 -> {
-                            blackScores += ROOK_VALUE + ROOK_MG_PQT[i] * PST_MULTIPLIER;
-                            movementManager.BRMouvement(i);
-                        }
-                        case 10 -> {
-                            blackScores += QUEEN_VALUE + QUEEN_MG_PQT[i] * PST_MULTIPLIER;
-                            movementManager.BQMouvement(i);
-                        }
-                        case 11 -> {
-                            blackScores += KNIGHT_VALUE + KNIGHT_PQT[i] * PST_MULTIPLIER;
-                            movementManager.BKNMovement(i);
-                        }
-                        case 12 -> {
-                            blackScores += KING_VALUE + KING_MIDDLE_GAME_PQT[i] * PST_MULTIPLIER;
-                            movementManager.BKMovement(i);
-                        }
-                        default -> { }
-                    }
 
-                    blackAtackSquaresCount += Long.bitCount(Board.atackSquares);
-                    blackCapureSquaresCount += Long.bitCount(Board.captureSquares);
+                        generateMovement(piece, i);
+                        blackAtackSquaresCount += Long.bitCount(Board.atackSquares);
+                        blackCapureSquaresCount += Long.bitCount(Board.captureSquares);
+                    }
                 }
             }
+        } finally {
+            Board.atackSquares = previousAtackSquares;
+            Board.captureSquares = previousCaptureSquares;
         }
         if (movementManager.blackIsInCheck){
-            blackScores -= 1000;
+            blackScores -= 50;
         }
         if (movementManager.whiteIsInCheck){
-            whiteScores -= 1000;
+            whiteScores -= 50;
         }
 
-        if (movementManager.SpieceMoved != 0) {
-            if (movementManager.SpieceMoved >= 7){
-                blackScores += EvaluateBlackMove();
-            }else{
-                whiteScores += EvaluateWhiteMove();
-            }
-        }
 
-        
-
-        whiteScores += whiteCapureSquaresCount * 50 + whiteAtackSquaresCount * 20;
-        blackScores += blackCapureSquaresCount * 50 + blackAtackSquaresCount * 20;
+        whiteScores += whiteCapureSquaresCount * 4 + whiteAtackSquaresCount * 2;
+        blackScores += blackCapureSquaresCount * 4 + blackAtackSquaresCount * 2;
 
         whiteScores += PawnOverlapScore();
 
  
-        return whiteScores - blackScores;
+        return whiteScores - blackScores + evaluatePawnAndRookStructures()  ;
+    }
+
+    private void generateMovement(int piece, int square) {
+        switch (piece) {
+            case 1 -> movementManager.WPMouvement(square);
+            case 2 -> movementManager.WBMouvement(square);
+            case 3 -> movementManager.WRMouvement(square);
+            case 4 -> movementManager.WQMouvement(square);
+            case 5 -> movementManager.WKNMovement(square);
+            case 6 -> movementManager.WKMovement(square);
+            case 7 -> movementManager.BPMouvement(square);
+            case 8 -> movementManager.BBMouvement(square);
+            case 9 -> movementManager.BRMouvement(square);
+            case 10 -> movementManager.BQMouvement(square);
+            case 11 -> movementManager.BKNMovement(square);
+            case 12 -> movementManager.BKMovement(square);
+            default -> throw new IllegalArgumentException("Unknown piece type: " + piece);
+        }
     }
 
     private void updateBoard(){
-        Board.board = 0L;
-        Board.board = Board.blackBishops | Board.blackKing | Board.blackKnights | Board.blackPawns | Board.blackQueen | Board.blackRoocks |
-        Board.whiteBishops | Board.whiteKing | Board.whiteKnights | Board.whitePawns | Board.whiteQueen | Board.whiteRoocks;
+        movementManager.updateWhiteBoard();
+        movementManager.updateBlackBoard();
+        movementManager.updateBoard();
         board =Board.board;
     }
 
@@ -246,15 +245,40 @@ public class EvaluationFuncion {
     };
  
     public static final int[] QUEEN_MG_PQT = {
-    -28, -20, -12,  -1,  -1, -12, -20, -28,  // Rank 8
-    -18, -13,  -4,   0,   0,  -4, -13, -18,  // Rank 7
-    -10,  -8,  -1,   4,   4,  -1,  -8, -10,  // Rank 6
-     -9,  -4,   0,   6,   6,   0,  -4,  -9,  // Rank 5
-    -10,  -4,   0,   6,   6,   0,  -4, -10,  // Rank 4
-    -10,  -1,   6,   4,   4,   6,  -1, -10,  // Rank 3
-    -16, -11,   0,   2,   2,   0, -11, -16,  // Rank 2
-    -28, -17, -13,  -2,  -2, -13, -17, -28   // Rank 1
+        -28, -20, -12,  -1,  -1, -12, -20, -28,  // Rank 8
+        -18, -13,  -4,   0,   0,  -4, -13, -18,  // Rank 7
+        -10,  -8,  -1,   4,   4,  -1,  -8, -10,  // Rank 6
+        -9,  -4,   0,   6,   6,   0,  -4,  -9,  // Rank 5
+        -10,  -4,   0,   6,   6,   0,  -4, -10,  // Rank 4
+        -10,  -1,   6,   4,   4,   6,  -1, -10,  // Rank 3
+        -16, -11,   0,   2,   2,   0, -11, -16,  // Rank 2
+        -28, -17, -13,  -2,  -2, -13, -17, -28   // Rank 1
     };
+
+        // Add an Endgame King Table for open boards
+    public static final int[] KING_END_GAME_PQT = {
+        -50,-35,-30,-25,-25,-30,-35,-50,
+        -35,-10,-5,  0,  0, -5,-10,-35,
+        -30, -5, 10, 15, 15, 10, -5,-30,
+        -25,  0, 15, 20, 20, 15,  0,-25,
+        -25,  0, 15, 20, 20, 15,  0,-25,
+        -30, -5, 10, 15, 15, 10, -5,-30,
+        -35,-10,-5,  0,  0, -5,-10,-35,
+        -50,-35,-30,-25,-25,-30,-35,-50
+    };
+
+    private static final long[] FILE_MASKS = {
+        0x0101010101010101L, 0x0202020202020202L, 0x0404040404040404L, 0x0808080808080808L,
+        0x1010101010101010L, 0x2020202020202020L, 0x4040404040404040L, 0x8080808080808080L
+    };
+
+    // Adjacent files mask for isolation checks
+    private static final long[] ADJACENT_FILES = {
+        0x0202020202020202L, 0x0505050505050505L, 0x0A0A0A0A0A0A0A0AL, 0x1414141414141414L,
+        0x2828282828282828L, 0x5050505050505050L, 0xA0A0A0A0A0A0A0A0L, 0x4040404040404040L
+    };
+
+
 
     private void overlapedPawns(int square){
         whitePawnsPerFile[square % 8]++;
@@ -274,57 +298,87 @@ public class EvaluationFuncion {
         return score;
     }
 
-    private int EvaluateBlackMove(){
-        int pieceMoved = movementManager.SpieceMoved;
-        int pieceMovedPos = movementManager.SpieceMovedPos;
-        boolean isCapture = movementManager.isCapture;
-        int pieceCapured = movementManager.pieceCapured;
+    private int evaluatePawnAndRookStructures() {
         int score = 0;
-
-        if (((Board.BlackAtackSquares >>> pieceMovedPos )& 1L)==1){
-            score +=2000;
-        }else{
-            score -=20;
+        
+        // 1. Passed Pawns & Isolation
+        for (int file = 0; file < 8; file++) {
+            long whiteFilePawns = Board.whitePawns & FILE_MASKS[file];
+            long blackFilePawns = Board.blackPawns & FILE_MASKS[file];
+            
+            // Isolated pawn check (no friendly pawns on adjacent files)
+            long adjMask = ADJACENT_FILES[file];
+            if (whiteFilePawns != 0L && (Board.whitePawns & adjMask) == 0L) {
+                score += ISOLATED_PAWN_PENALTY;
+            }
+            if (blackFilePawns != 0L && (Board.blackPawns & adjMask) == 0L) {
+                score -= ISOLATED_PAWN_PENALTY;
+            }
+            
+            // Passed pawns evaluation
+            while (whiteFilePawns != 0L) {
+                int sq = Long.numberOfTrailingZeros(whiteFilePawns);
+                int rank = sq / 8;
+                // Check if any black pawn is ahead on the same or adjacent files
+                long obstructionMask = (0xFFFFFFFFFFFFFFFFL << ((rank + 1) * 8)) & adjMask;
+                if ((Board.blackPawns & obstructionMask) == 0L) {
+                    score += PASSED_PAWN_BONUS * rank; // More valuable closer to promotion
+                }
+                whiteFilePawns &= whiteFilePawns - 1;
+            }
+            
+            while (blackFilePawns != 0L) {
+                int sq = Long.numberOfTrailingZeros(blackFilePawns);
+                int rank = sq / 8;
+                long obstructionMask = (0xFFFFFFFFFFFFFFFFL >>> (64 - (rank * 8))) & adjMask; // looking down
+                if ((Board.whitePawns & obstructionMask) == 0L) {
+                    score -= PASSED_PAWN_BONUS * (7 - rank);
+                }
+                blackFilePawns &= blackFilePawns - 1;
+            }
         }
-        if (((Board.whiteAtackSquares >>>  pieceMovedPos)& 1L)==1){
-            score -=2000;
-        }else{
-            score +=40;
+        
+        // 2. Rook Open and Semi-Open files
+        for (int file = 0; file < 8; file++) {
+            boolean whiteHasPawn = (Board.whitePawns & FILE_MASKS[file]) != 0L;
+            boolean blackHasPawn = (Board.blackPawns & FILE_MASKS[file]) != 0L;
+            
+            long whiteRooksOnFile = Board.whiteRoocks & FILE_MASKS[file];
+            long blackRooksOnFile = Board.blackRoocks & FILE_MASKS[file];
+            
+            if (whiteRooksOnFile != 0L) {
+                if (!whiteHasPawn && !blackHasPawn) score += ROOK_OPEN_FILE_BONUS;
+                else if (!whiteHasPawn) score += ROOK_SEMI_OPEN_FILE_BONUS;
+            }
+            if (blackRooksOnFile != 0L) {
+                if (!whiteHasPawn && !blackHasPawn) score -= ROOK_OPEN_FILE_BONUS;
+                else if (!blackHasPawn) score -= ROOK_SEMI_OPEN_FILE_BONUS;
+            }
         }
-
-        if (isCapture){
-            score += returnPieceValue(pieceCapured) - returnPieceValue(pieceMoved);
-        }
-
-
-
+        
         return score;
     }
-    private int EvaluateWhiteMove(){
-        int pieceMoved = movementManager.SpieceMoved;
-        int pieceMovedPos = movementManager.SpieceMovedPos;
-        boolean isCapture = movementManager.isCapture;
-        int pieceCapured = movementManager.pieceCapured;
-        int score = 0;
 
-        if (((Board.BlackAtackSquares >>> pieceMovedPos )& 1L)==1){
-            score -=2000;
-        }else{
-            score +=20;
-        }
-        if (((Board.whiteAtackSquares >>>  pieceMovedPos)& 1L)==1){
-            score +=2000;
-        }else{
-            score -=40;
-        }
-
-        if (isCapture){
-            score += returnPieceValue(pieceCapured) - returnPieceValue(pieceMoved);
-        }
-
-
-
-
-        return score;
+    private static int getGamePhaseScore() {
+        // Count total non-pawn material remaining to determine phase
+        //int pawns = Long.bitCount(Board.whitePawns | Board.blackPawns);
+        int knights = Long.bitCount(Board.whiteKnights | Board.blackKnights);
+        int bishops = Long.bitCount(Board.whiteBishops | Board.blackBishops);
+        int rooks = Long.bitCount(Board.whiteRoocks | Board.blackRoocks);
+        int queens = Long.bitCount(Board.whiteQueen | Board.blackQueen);
+        
+        // Total material weight (Max phase weight = 24)
+        int phase = knights * 1 + bishops * 1 + rooks * 2 + queens * 4;
+        return Math.min(24, phase); // 24 = full middle game, 0 = pure endgame
     }
+
+    // Inside your king evaluation block, interpolate the PST values:
+    private int getKingScore(int sq, boolean isWhite, int phase) {
+        int mgScore = KING_MIDDLE_GAME_PQT[isWhite ? 63 - sq : sq];
+        int egScore = KING_END_GAME_PQT[isWhite ? 63 - sq : sq];
+        
+        // Linearly interpolate between Middle Game (phase 24) and Endgame (phase 0)
+        return (mgScore * phase + egScore * (24 - phase)) / 24;
+    }
+
 }

@@ -150,6 +150,14 @@ public class Main extends JPanel implements ActionListener  {
         // Timer tick: update game state if needed and repaint
         repaint();
 
+        // Inside actionPerformed or a secondary timer task:
+            int currentEval = EvaluationFuncion.Evaluate();
+            JFrame topFrame = (JFrame) SwingUtilities.getWindowAncestor(this);
+            if (topFrame != null) {
+                String turnIndicator = MovementManager.INSTANCE.turn ? "White to Move" : "Black to Move";
+                topFrame.setTitle("Chess Engine | Eval: " + currentEval + " | " + turnIndicator + " | Depth: " + MovesGenerator.lastCompletedDepth);
+            }
+
         if (MovementManager.INSTANCE.gameFinished){
             return;
         }
@@ -187,7 +195,8 @@ public class Main extends JPanel implements ActionListener  {
                 }
 
                 if (((Board.checkSquares >>>  araypos) & 1L) != 0){g.setColor(new Color(255,255,0));}
-                //if (((Board.BlackAtackSquares>>> araypos)& 1L ) == 1){g.setColor(new Color(255,0,0));}
+                if (((Board.kingCheckSquares >>>  araypos) & 1L) != 0){g.setColor(new Color(0,255,0));}
+                if (((Board.move>>> araypos)& 1L ) == 1){g.setColor(new Color(122,122,0));}
                 //if (Math.floor(araypos %8) != 0){g.setColor(new Color(255,0,0));}
                 g.fillRect(r*100 +100, c *100 +100, 100, 100);
                 

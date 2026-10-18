@@ -199,7 +199,7 @@ public class MagicBitBoards {
         int r = sq / 8, f = sq % 8;
         for (int rr = r + 1, ff = f + 1; rr <= 6 && ff <= 6; rr++, ff++) mask |= (1L << (rr * 8 + ff));
         for (int rr = r + 1, ff = f - 1; rr <= 6 && ff >= 1; rr++, ff--) mask |= (1L << (rr * 8 + ff));
-        for (int rr = r - 1, ff = f + 1; rr >= 1 && ff <= 6; rr++, ff++) mask |= (1L << (rr * 8 + ff));
+        for (int rr = r - 1, ff = f + 1; rr >= 1 && ff <= 6; rr--, ff++) mask |= (1L << (rr * 8 + ff));
         for (int rr = r - 1, ff = f - 1; rr >= 1 && ff >= 1; rr--, ff--) mask |= (1L << (rr * 8 + ff));
         return mask;
     }
