@@ -88,13 +88,13 @@ public class EvaluationFuncion {
                     } else {
                         switch (piece) {
                             case 7 -> {
-                                blackScores += PAWN_VALUE + PAWN_PQT[i] * PST_MULTIPLIER;
+                                blackScores += PAWN_VALUE + PAWN_PQT[i ^ 7] * PST_MULTIPLIER;
                                 BoverlapedPawns(i);
                             }
-                            case 8 -> blackScores += BISHOP_VALUE + BISHOP_PQT[i] * PST_MULTIPLIER;
-                            case 9 -> blackScores += ROOK_VALUE + ROOK_MG_PQT[i] * PST_MULTIPLIER;
-                            case 10 -> blackScores += QUEEN_VALUE + QUEEN_MG_PQT[i] * PST_MULTIPLIER;
-                            case 11 -> blackScores += KNIGHT_VALUE + KNIGHT_PQT[i] * PST_MULTIPLIER;
+                            case 8 -> blackScores += BISHOP_VALUE + BISHOP_PQT[i ^ 7] * PST_MULTIPLIER;
+                            case 9 -> blackScores += ROOK_VALUE + ROOK_MG_PQT[i ^ 7] * PST_MULTIPLIER;
+                            case 10 -> blackScores += QUEEN_VALUE + QUEEN_MG_PQT[i ^ 7] * PST_MULTIPLIER;
+                            case 11 -> blackScores += KNIGHT_VALUE + KNIGHT_PQT[i ^ 7] * PST_MULTIPLIER;
                             case 12 -> {
                                 int phase = getGamePhaseScore();
                                 blackScores += KING_VALUE + getKingScore(i, false, phase) * PST_MULTIPLIER;
@@ -126,7 +126,7 @@ public class EvaluationFuncion {
         whiteScores += PawnOverlapScore();
 
  
-        return whiteScores - blackScores + evaluatePawnAndRookStructures()  ;
+        return whiteScores - blackScores + evaluatePawnAndRookStructures()+  kingSafety()   ;
     }
 
     private void generateMovement(int piece, int square) {
@@ -308,6 +308,7 @@ public class EvaluationFuncion {
             
             // Isolated pawn check (no friendly pawns on adjacent files)
             long adjMask = ADJACENT_FILES[file];
+            long frontMask = FILE_MASKS[file] | adjMask; 
             if (whiteFilePawns != 0L && (Board.whitePawns & adjMask) == 0L) {
                 score += ISOLATED_PAWN_PENALTY;
             }
@@ -320,7 +321,7 @@ public class EvaluationFuncion {
                 int sq = Long.numberOfTrailingZeros(whiteFilePawns);
                 int rank = sq / 8;
                 // Check if any black pawn is ahead on the same or adjacent files
-                long obstructionMask = (0xFFFFFFFFFFFFFFFFL << ((rank + 1) * 8)) & adjMask;
+                long obstructionMask = (0xFFFFFFFFFFFFFFFFL << ((rank + 1) * 8)) & frontMask;
                 if ((Board.blackPawns & obstructionMask) == 0L) {
                     score += PASSED_PAWN_BONUS * rank; // More valuable closer to promotion
                 }
@@ -330,7 +331,7 @@ public class EvaluationFuncion {
             while (blackFilePawns != 0L) {
                 int sq = Long.numberOfTrailingZeros(blackFilePawns);
                 int rank = sq / 8;
-                long obstructionMask = (0xFFFFFFFFFFFFFFFFL >>> (64 - (rank * 8))) & adjMask; // looking down
+                long obstructionMask = (0xFFFFFFFFFFFFFFFFL >>> (64 - (rank * 8))) & frontMask; // looking down
                 if ((Board.whitePawns & obstructionMask) == 0L) {
                     score -= PASSED_PAWN_BONUS * (7 - rank);
                 }
@@ -374,11 +375,31 @@ public class EvaluationFuncion {
 
     // Inside your king evaluation block, interpolate the PST values:
     private int getKingScore(int sq, boolean isWhite, int phase) {
-        int mgScore = KING_MIDDLE_GAME_PQT[isWhite ? 63 - sq : sq];
-        int egScore = KING_END_GAME_PQT[isWhite ? 63 - sq : sq];
+        int mgScore = KING_MIDDLE_GAME_PQT[isWhite ? 63 - sq : sq ^ 7];
+        int egScore = KING_END_GAME_PQT[isWhite ? 63 - sq : sq ^ 7];
         
         // Linearly interpolate between Middle Game (phase 24) and Endgame (phase 0)
         return (mgScore * phase + egScore * (24 - phase)) / 24;
+    }
+
+    // pawns in front of the king, counts mostly in the middle game
+    private int kingSafety(){
+        int phase = getGamePhaseScore();
+
+        int wk = Long.numberOfTrailingZeros(Board.whiteKing);
+        long whiteShield = 0L;
+        if (wk < 56){
+            whiteShield = MagicBitBoards.KING_ATTACKS[wk] & (0xFFL << ((wk / 8 + 1) * 8));
+        }
+
+        int bk = Long.numberOfTrailingZeros(Board.blackKing);
+        long blackShield = 0L;
+        if (bk >= 8){
+            blackShield = MagicBitBoards.KING_ATTACKS[bk] & (0xFFL << ((bk / 8 - 1) * 8));
+        }
+
+        int score = Long.bitCount(Board.whitePawns & whiteShield) - Long.bitCount(Board.blackPawns & blackShield);
+        return score * 15 * phase / 24;
     }
 
 }

@@ -32,6 +32,9 @@ public class MagicBitBoards {
 
     public static final long[][] PAWN_PUSHES = new long[2][64];
 
+    // full line (rank, file or diagonal) going through 2 squares, 0 if they are not aligned
+    public static final long[][] LINE = new long[64][64];
+
     public static void initPawnTables() {
         for (int sq = 0; sq < 64; sq++) {
             long bb = 1L << sq;
@@ -105,6 +108,21 @@ public class MagicBitBoards {
 
                 currentBishopOcc = (currentBishopOcc - BishopMasks[sq]) & BishopMasks[sq];
             } while (currentBishopOcc != 0L);
+        }
+
+        initLines();
+    }
+
+    private static void initLines() {
+        for (int a = 0; a < 64; a++) {
+            for (int b = 0; b < 64; b++) {
+                if (a == b) continue;
+                if ((getRookAttacks(a, 0L) & (1L << b)) != 0) {
+                    LINE[a][b] = (getRookAttacks(a, 0L) & getRookAttacks(b, 0L)) | (1L << a) | (1L << b);
+                } else if ((getBishopAttacks(a, 0L) & (1L << b)) != 0) {
+                    LINE[a][b] = (getBishopAttacks(a, 0L) & getBishopAttacks(b, 0L)) | (1L << a) | (1L << b);
+                }
+            }
         }
     }
 

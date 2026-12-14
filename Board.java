@@ -79,7 +79,9 @@ public class Board{
             long kingCheckSquares,
             long whiteAtackSquares,
             long BlackAtackSquares,
-            long allAtackSquares
+            long allAtackSquares,
+            long move
+
     ) {
     }
 
@@ -108,7 +110,8 @@ public class Board{
                 kingCheckSquares,
                 whiteAtackSquares,
                 BlackAtackSquares,
-                allAtackSquares
+                allAtackSquares,
+                move
         );
     }
 

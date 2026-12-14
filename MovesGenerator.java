@@ -9,41 +9,43 @@ public class MovesGenerator {
     private static volatile boolean stopRequested = false;
     private static long nodes;
     public static int lastCompletedDepth = 0;
+    public static volatile boolean isSearching = false; // true while the AI is thinking
 
     // Add fields in MovesGenerator.java
-private static final Move[][] killerMoves = new Move[MAX_DEPTH][2];
-private static final int[][] historyTable = new int[13][64];
+    private static final Move[][] killerMoves = new Move[MAX_DEPTH][2];
+    private static final int[][] historyTable = new int[13][64];
 
-// Call this when a quiet move causes a beta cutoff:
-private static void storeKiller(Move move, int depth) {
-    if (depth >= 0 && depth < MAX_DEPTH) {
-        if (!move.equals(killerMoves[depth][0])) {
-            killerMoves[depth][1] = killerMoves[depth][0];
-            killerMoves[depth][0] = move;
+    // Call this when a quiet move causes a beta cutoff:
+    private static void storeKiller(Move move, int depth) {
+        if (depth >= 0 && depth < MAX_DEPTH) {
+            if (!move.equals(killerMoves[depth][0])) {
+                killerMoves[depth][1] = killerMoves[depth][0];
+                killerMoves[depth][0] = move;
+            }
         }
+        historyTable[move.piece()][move.to()] += depth * depth;
     }
-    historyTable[move.piece()][move.to()] += depth * depth;
-}
 
-// Custom sort method combining MVV-LVA, Killers, and History:
-private static int scoreMove(Move m, int depth) {
-    int victim = EvaluationFuncion.returnPieceValue(MovementManager.INSTANCE.returnPiece(m.to()));
-    int attacker = EvaluationFuncion.returnPieceValue(m.piece());
-    
-    // 1. Captures first (MVV-LVA)
-    if (victim > 0) {
-        return 10000 + (victim * 10 - attacker);
+    // Custom sort method combining MVV-LVA, Killers, and History:
+    private static int scoreMove(Move m, int depth , Move ttMove) {
+        if (m.equals(ttMove)) return 1_000_000;
+        int victim = EvaluationFuncion.returnPieceValue(MovementManager.INSTANCE.returnPiece(m.to()));
+        int attacker = EvaluationFuncion.returnPieceValue(m.piece());
+        
+        // 1. Captures first (MVV-LVA)
+        if (victim > 0) {
+            return 10000 + (victim * 10 - attacker);
+        }
+        
+        // 2. Killer moves second
+        if (depth >= 0 && depth < MAX_DEPTH) {
+            if (m.equals(killerMoves[depth][0])) return 5000;
+            if (m.equals(killerMoves[depth][1])) return 4000;
+        }
+        
+        // 3. History heuristic for remaining quiet moves
+        return historyTable[m.piece()][m.to()];
     }
-    
-    // 2. Killer moves second
-    if (depth >= 0 && depth < MAX_DEPTH) {
-        if (m.equals(killerMoves[depth][0])) return 5000;
-        if (m.equals(killerMoves[depth][1])) return 4000;
-    }
-    
-    // 3. History heuristic for remaining quiet moves
-    return historyTable[m.piece()][m.to()];
-}
 
     private static final class TimeUp extends RuntimeException {
         TimeUp() { super(null, null, false, false); }
@@ -138,11 +140,12 @@ private static int scoreMove(Move m, int depth) {
     }
 
     
-    public static int shearch(int depth, int alpha, int beta) {
+    public static int shearch(int depth,int ply, int alpha, int beta) {
         nodes++;
+        MovementManager mm = MovementManager.INSTANCE;
         if ((nodes & 1023) == 0 && timeIsUp()) throw new TimeUp();
-        if (MovementManager.INSTANCE.gameFinished) return EvaluationFuncion.Evaluate();
-
+        if (MovementManager.INSTANCE.gameFinished) return mateScore(EvaluationFuncion.Evaluate(), ply);
+        if (mm.isRepetition()) return 0;
         long key = Zobrist.hash();
         int alphaOrig = alpha;
         int betaOrig = beta;
@@ -156,30 +159,47 @@ private static int scoreMove(Move m, int depth) {
             if (flag == TranspositionTable.UPPER && stored <= alpha) return stored;
         }
 
-        if (depth == 0) return quiesce(alpha, beta, 0);
+        if (depth == 0) return quiesce(alpha, beta, 0 ,ply );
 
         boolean maximizing = MovementManager.INSTANCE.turn;
+        boolean inCheck = maximizing ? mm.whiteIsInCheck : mm.blackIsInCheck;
         List<Move> candidates = maximizing ? generateWhiteMoves() : generateBlackMoves();
-        if (candidates.isEmpty()) return EvaluationFuncion.Evaluate();
+        if (candidates.isEmpty()) return mateScore(EvaluationFuncion.Evaluate(), ply);
 
-        // Sort using your enhanced move scoring
-        candidates.sort((a, b) -> scoreMove(b, depth) - scoreMove(a, depth));
+        Move ttMove = TranspositionTable.getMove(key);
+        candidates.sort((a, b) -> scoreMove(b, depth, ttMove) - scoreMove(a, depth, ttMove));
 
         int best = maximizing ? Integer.MIN_VALUE : Integer.MAX_VALUE;
         Move bestMove = null;
+        int moveNumber = 0;
 
         for (Move move : candidates) {
+            boolean quiet = mm.returnPiece(move.to()) == 0;
             Board.State boardState = Board.captureState();
             MovementManager.State managerState = MovementManager.INSTANCE.captureState();
             int score;
             try {
                 Move(move);
-                score = shearch(depth - 1, alpha, beta);
+                boolean givesCheck = maximizing ? mm.blackIsInCheck : mm.whiteIsInCheck;
+
+                // a check is searched one move deeper
+                int newDepth = depth - 1;
+                if (givesCheck && ply < 12) newDepth = depth;
+
+                // late quiet moves are searched less deep first
+                if (moveNumber >= 4 && depth >= 3 && quiet && !inCheck && !givesCheck) {
+                    score = shearch(newDepth - 1, ply + 1, alpha, beta);
+                    if (maximizing ? score > alpha : score < beta) {
+                        score = shearch(newDepth, ply + 1, alpha, beta);
+                    }
+                } else {
+                    score = shearch(newDepth, ply + 1, alpha, beta);
+                }
             } finally {
-                MovementManager.INSTANCE.resetState(managerState);
+                mm.resetState(managerState);
                 Board.resetState(boardState);
             }
-
+            moveNumber++;
             if (maximizing) {
                 if (score > best) { best = score; bestMove = move; }
                 alpha = Math.max(alpha, best);
@@ -201,44 +221,18 @@ private static int scoreMove(Move m, int depth) {
         else if (best >= betaOrig) flag = TranspositionTable.LOWER;
         else flag = TranspositionTable.EXACT;
         
-        TranspositionTable.store(key, depth, best, flag, bestMove);
-
-        MovementManager mm = MovementManager.INSTANCE;
-        boolean inCheck = maximizing ? mm.whiteIsInCheck : mm.blackIsInCheck;
-
-        // NULL-MOVE PRUNING
-        int R = 2; // Reduction depth
-        if (!inCheck && depth >= 3 && best != Integer.MIN_VALUE && best != Integer.MAX_VALUE) {
-            // Make a null move by toggling the turn
-            Board.State bs = Board.captureState();
-            MovementManager.State ms = mm.captureState();
-            
-            mm.turn = !mm.turn;
-            int nullScore;
-            try {
-                nullScore = -shearch(depth - 1 - R, -beta, -beta + 1);
-            } finally {
-                mm.resetState(ms);
-                Board.resetState(bs);
-            }
-            
-            if (nullScore >= beta) {
-                return beta; // Beta cutoff via null move!
-            }
+        if (Math.abs(best) < 8_000_000) {
+            TranspositionTable.store(key, depth, best, flag, bestMove);
         }
+        
 
         return best;
     }
 
-        /**
-     * Quiescence search: at the end of the normal search, keep searching captures
-     * (and promotions) until the position is "quiet", so the engine never evaluates
-     * in the middle of an exchange.
-     */
-        private static final int MAX_QDEPTH = 8;      // max plies of quiescence
+    private static final int MAX_QDEPTH = 8;      // max plies of quiescence
     private static final int MAX_QCHECK_DEPTH = 2; // only search check escapes near the leaf
 
-    private static int quiesce(int alpha, int beta, int qdepth) {
+    private static int quiesce(int alpha, int beta, int qdepth , int ply) {
         nodes++;
         if ((nodes & 1023) == 0 && timeIsUp()) {
             throw new TimeUp();
@@ -246,7 +240,7 @@ private static int scoreMove(Move m, int depth) {
 
         MovementManager mm = MovementManager.INSTANCE;
         if (mm.gameFinished) {
-            return EvaluationFuncion.Evaluate();
+            return mateScore(EvaluationFuncion.Evaluate(), ply);
         }
 
         // safety net: never go deeper than this
@@ -264,7 +258,7 @@ private static int scoreMove(Move m, int depth) {
             // In check: search every escape (only close to the leaf, to avoid endless check chains)
             moves = maximizing ? generateWhiteMoves() : generateBlackMoves();
             if (moves.isEmpty()) {
-                return EvaluationFuncion.Evaluate();
+                return mateScore(EvaluationFuncion.Evaluate(), ply);
             }
             best = maximizing ? Integer.MIN_VALUE : Integer.MAX_VALUE;
         } else {
@@ -292,7 +286,7 @@ private static int scoreMove(Move m, int depth) {
                 if (mm.turn == maximizing) {
                     continue;   // the finally block still restores the position
                 }
-                score = quiesce(alpha, beta, qdepth + 1);
+                score = quiesce(alpha, beta, qdepth + 1,ply+1);
             } finally {
                 mm.resetState(managerState);
                 Board.resetState(boardState);
@@ -313,7 +307,7 @@ private static int scoreMove(Move m, int depth) {
 
         // in-check branch where every move was skipped: fall back to a static evaluation
         if (!searchedAny && (best == Integer.MIN_VALUE || best == Integer.MAX_VALUE)) {
-            return EvaluationFuncion.Evaluate();
+            return mateScore(EvaluationFuncion.Evaluate(), ply);
         }
         return best;
     }
@@ -381,6 +375,7 @@ private static int scoreMove(Move m, int depth) {
             default -> { }
         }
     }
+    
     public static void play() {
         Move move = findBestMove(TIME_LIMIT_MS);
         if (move != null) Move(move);
@@ -390,10 +385,14 @@ private static int scoreMove(Move m, int depth) {
         deadline = System.nanoTime() + timeLimitMs * 1_000_000L;
         stopRequested = false;
         nodes = 0;
+        isSearching = true;
 
         boolean maximizing = MovementManager.INSTANCE.turn;
         List<Move> candidates = maximizing ? generateWhiteMoves() : generateBlackMoves();
-        if (candidates.isEmpty()) return null;
+        if (candidates.isEmpty()) {
+            isSearching = false;
+            return null;
+        }
 
         Move bestSoFar = candidates.get(0);
         int bestScore = 0;
@@ -424,10 +423,14 @@ private static int scoreMove(Move m, int depth) {
                 lastCompletedDepth = depth;
                 
             } catch (TimeUp e) {
+
                 break;
             }
-            if (timeIsUp()) break;
+            if (timeIsUp())  break ; 
         }
+        System.out.println(lastCompletedDepth);
+
+        isSearching = false;
         return bestSoFar;
     }
 
@@ -442,7 +445,7 @@ private static int scoreMove(Move m, int depth) {
             int score;
             try {
                 Move(move);
-                score = shearch(depth - 1, alpha, beta);
+                score = shearch(depth - 1, 1,alpha, beta);
             } finally {
                 MovementManager.INSTANCE.resetState(ms);
                 Board.resetState(bs);
@@ -483,5 +486,9 @@ private static int scoreMove(Move m, int depth) {
 
     }
 
-
+    private static int mateScore(int score, int ply) {
+        if (score >= 8_000_000) return score - ply;
+        if (score <= -8_000_000) return score + ply;
+        return score;
+    }
 }

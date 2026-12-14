@@ -40,12 +40,16 @@ public class MovementManager {
     public  boolean BlackLeftRookHasBeenMoved = false;
     public  boolean BlackRightRookHasBeenMoved = false;
 
-    public  boolean BlackAi = true ;
+    public  boolean BlackAi = false ;
     public  boolean whiteAi = false ;
 
     public  int won =0;
 
     public  int count = 0;
+
+    // keys of all the positions of the game, to find repetitions
+    public  long[] history = new long[2048];
+    public  int historyCount = 0;
 
     public  void showAtackSquare(int pieceType , int arayPos){
         if (gameFinished){
@@ -107,17 +111,16 @@ public class MovementManager {
                 case 4 -> curentBoard = Board.whiteQueen ;
                 case 5 -> curentBoard = Board.whiteKnights ;
                 case 6 -> {
-                    if (!WhiteKingHasBeenChecked && !WhiteKingHasBeenMoved){
-                        if (arayPos == 1&& !WhiteRightRookHasBeenMoved){
-                            Board.whiteRoocks ^= (1L) ;
+                    // the king only moves 2 squares when castling
+                    if (pieceMovedPos == 3 && arayPos == 1){
+                        Board.whiteRoocks ^= (1L) ;
 
-                            Board.whiteRoocks ^= (1L << 2) ;
-                        }
-                        if (arayPos == 5 && !WhiteLeftRookHasBeenMoved){
-                            Board.whiteRoocks ^= (1L << 7) ;
+                        Board.whiteRoocks ^= (1L << 2) ;
+                    }
+                    if (pieceMovedPos == 3 && arayPos == 5){
+                        Board.whiteRoocks ^= (1L << 7) ;
 
-                            Board.whiteRoocks ^= (1L << 4) ;
-                        }
+                        Board.whiteRoocks ^= (1L << 4) ;
                     }
                     whiteKingPos = arayPos;
                     WhiteKingHasBeenMoved = true;
@@ -141,17 +144,16 @@ public class MovementManager {
                 case 10 -> curentBoard = Board.blackQueen ;
                 case 11 -> curentBoard = Board.blackKnights ;
                 case 12 -> {
-                    if (!blackKingHasBeenChecked && !blackKingHasBeenMoved){
-                        if (arayPos == 61 && !BlackLeftRookHasBeenMoved){
-                            Board.blackRoocks ^= (1L << 63) ;
+                    // the king only moves 2 squares when castling
+                    if (pieceMovedPos == 59 && arayPos == 61){
+                        Board.blackRoocks ^= (1L << 63) ;
 
-                            Board.blackRoocks ^= (1L << 60) ;
-                        }
-                        if (arayPos == 57 && !BlackRightRookHasBeenMoved){
-                            Board.blackRoocks ^= (1L << 56) ;
+                        Board.blackRoocks ^= (1L << 60) ;
+                    }
+                    if (pieceMovedPos == 59 && arayPos == 57){
+                        Board.blackRoocks ^= (1L << 56) ;
 
-                            Board.blackRoocks ^= (1L << 58) ;
-                        }
+                        Board.blackRoocks ^= (1L << 58) ;
                     }
                     blackKingHasBeenMoved = true;
                     blackKingPos = arayPos;
@@ -173,6 +175,12 @@ public class MovementManager {
             isCapture = true;
             count =0;
             removePiece(arayPos);
+
+            // a rook taken on its corner can't castle anymore
+            if (arayPos == 0) WhiteRightRookHasBeenMoved = true;
+            if (arayPos == 7) WhiteLeftRookHasBeenMoved = true;
+            if (arayPos == 56) BlackRightRookHasBeenMoved = true;
+            if (arayPos == 63) BlackLeftRookHasBeenMoved = true;
         }
 
         curentBoard ^= (1L << pieceMovedPos) ;
@@ -182,7 +190,7 @@ public class MovementManager {
 
         if (pieceMoved == 1 && arayPos >= 56 ){
             
-            if (whiteAi){
+            if (whiteAi || MovesGenerator.isSearching){
                 curentBoard ^= (1L << arayPos);          // remove the pawn
                 Board.whiteQueen |= (1L << arayPos);     // add a queen
             }else{
@@ -196,9 +204,9 @@ public class MovementManager {
         }
         if (pieceMoved == 7 && arayPos < 8 ){
             
-            if (BlackAi){
+            if (BlackAi || MovesGenerator.isSearching){
                 curentBoard ^= (1L << arayPos);          // remove the pawn
-                Board.whiteQueen |= (1L << arayPos);     // add a queen
+                Board.blackQueen |= (1L << arayPos);     // add a queen
             }else{
                 blackPromotionUI = true;
                 promotionsquare = arayPos;
@@ -232,6 +240,9 @@ public class MovementManager {
         updateWhiteBoard();
         updateBlackBoard();
         updateBoard();
+
+        // a legal move always gets out of check
+        if (turn) whiteIsInCheck = false; else blackIsInCheck = false;
 
         if (turn == true){
             checkBlackCheck(blackKingPos);
@@ -280,7 +291,9 @@ public class MovementManager {
             }
         }
 
-        if (count >= 50){
+        
+
+        if (count >= 100){
             gameFinished = true;
             won =3;
 
@@ -289,6 +302,9 @@ public class MovementManager {
         
 
         turn = !turn ;
+
+        history[historyCount] = Zobrist.hash();
+        historyCount++;
         
         SpieceMoved =pieceMoved;
         SpieceMovedPos=arayPos;
@@ -314,7 +330,7 @@ public class MovementManager {
         long empty = ~Board.board;
 
         // 1. Captures
-        Board.captureSquares = Board.blackBoard & MagicBitBoards.PAWN_ATTACKS[0][arayPos];
+        long captures = Board.blackBoard & MagicBitBoards.PAWN_ATTACKS[0][arayPos];
 
         long singlePush = (pawnBB << 8) & empty;
 
@@ -323,93 +339,73 @@ public class MovementManager {
             doublePush = (pawnBB << 16) & empty;
         }
 
+        long moves = singlePush | doublePush | captures;
+
+        if ((Board.checkSquares & pawnBB) != 0) {   // pinned : stays on the line of the king
+            moves &= MagicBitBoards.LINE[whiteKingPos][arayPos];
+        }
         if (whiteIsInCheck) {
-            long checkMask = Board.kingCheckSquares;
-            Board.captureSquares &= checkMask;
-            singlePush &= checkMask;
-            doublePush &= checkMask;
+            moves &= Board.kingCheckSquares;
         }
 
-        if ((Board.checkSquares & (1L << arayPos)) == 0) {
-            Board.atackSquares = singlePush | doublePush | Board.captureSquares;
-        } else {
-            Board.atackSquares = (singlePush | doublePush | Board.captureSquares) & Board.checkSquares;
-        }
-
+        Board.atackSquares = moves;
+        Board.captureSquares = moves & Board.blackBoard;
     }
 
     public void WBMouvement(int arayPos) {
+        long moves = MagicBitBoards.getBishopAttacks(arayPos, Board.board) & ~Board.whiteBoard;
 
-        long BB = MagicBitBoards.getBishopAttacks(arayPos, Board.board);
-        if (!whiteIsInCheck) {
-            if ((Board.checkSquares & (1L << arayPos)) != 0) {
-                Board.atackSquares =( BB & ~Board.whiteBoard  )& Board.checkSquares;
-                Board.captureSquares = (Board.atackSquares & Board.blackBoard) & Board.checkSquares;
-            } else {
-                Board.atackSquares = BB & ~Board.whiteBoard;
-                Board.captureSquares = Board.atackSquares & Board.blackBoard;
-            }
-
-        } else {
-
-            Board.atackSquares = (BB & ~Board.whiteBoard) & Board.kingCheckSquares;
-            Board.captureSquares = (Board.atackSquares & Board.blackBoard) & Board.kingCheckSquares;
+        if ((Board.checkSquares & (1L << arayPos)) != 0) {   // pinned : stays on the line of the king
+            moves &= MagicBitBoards.LINE[whiteKingPos][arayPos];
+        }
+        if (whiteIsInCheck) {
+            moves &= Board.kingCheckSquares;
         }
 
+        Board.atackSquares = moves;
+        Board.captureSquares = moves & Board.blackBoard;
     }
 
     public void WRMouvement(int arayPos) {
-        long RR = MagicBitBoards.getRookAttacks(arayPos, Board.board);
-        if (!whiteIsInCheck) {
-            if ((Board.checkSquares & (1L << arayPos)) != 0) {
-                Board.atackSquares = (RR & ~Board.whiteBoard)& Board.checkSquares;
-                Board.captureSquares =( Board.atackSquares & Board.blackBoard)& Board.checkSquares;
-            } else {
-                Board.atackSquares = RR & ~Board.whiteBoard;
-                Board.captureSquares = Board.atackSquares & Board.blackBoard;
-            }
+        long moves = MagicBitBoards.getRookAttacks(arayPos, Board.board) & ~Board.whiteBoard;
 
-        } else {
-
-            Board.atackSquares = (RR & ~Board.whiteBoard) & Board.kingCheckSquares;
-            Board.captureSquares = (Board.atackSquares & Board.blackBoard) & Board.kingCheckSquares;
+        if ((Board.checkSquares & (1L << arayPos)) != 0) {   // pinned : stays on the line of the king
+            moves &= MagicBitBoards.LINE[whiteKingPos][arayPos];
+        }
+        if (whiteIsInCheck) {
+            moves &= Board.kingCheckSquares;
         }
 
+        Board.atackSquares = moves;
+        Board.captureSquares = moves & Board.blackBoard;
     }
 
     public void WQMouvement(int arayPos) {
-        long RR = MagicBitBoards.getQueenAttacks(arayPos, Board.board);
-        if (!whiteIsInCheck) {
-            if ((Board.checkSquares & (1L << arayPos)) != 0) {
-                Board.atackSquares = (RR & ~Board.whiteBoard) & Board.checkSquares;
-                Board.captureSquares = (Board.atackSquares & Board.blackBoard )& Board.checkSquares;
-            } else {
-                Board.atackSquares = RR & ~Board.whiteBoard;
-                Board.captureSquares = Board.atackSquares & Board.blackBoard;
-            }
+        long moves = MagicBitBoards.getQueenAttacks(arayPos, Board.board) & ~Board.whiteBoard;
 
-        } else {
-
-            Board.atackSquares = (RR & ~Board.whiteBoard) & Board.kingCheckSquares;
-            Board.captureSquares = (Board.atackSquares & Board.blackBoard) & Board.kingCheckSquares;
+        if ((Board.checkSquares & (1L << arayPos)) != 0) {   // pinned : stays on the line of the king
+            moves &= MagicBitBoards.LINE[whiteKingPos][arayPos];
         }
+        if (whiteIsInCheck) {
+            moves &= Board.kingCheckSquares;
+        }
+
+        Board.atackSquares = moves;
+        Board.captureSquares = moves & Board.blackBoard;
     }
 
     public void WKNMovement(int arayPos) {
-        if (!whiteIsInCheck) {
-            if ((Board.checkSquares & (1L << arayPos)) != 0) {
-                Board.atackSquares = (MagicBitBoards.KNIGHT_ATTACKS[arayPos] & ~Board.whiteBoard)& Board.checkSquares;
-                Board.captureSquares = (Board.atackSquares & Board.blackBoard)& Board.checkSquares;
-            } else {
-                Board.atackSquares = MagicBitBoards.KNIGHT_ATTACKS[arayPos] & ~Board.whiteBoard;
-                Board.captureSquares = Board.atackSquares & Board.blackBoard;
-            }
+        long moves = MagicBitBoards.KNIGHT_ATTACKS[arayPos] & ~Board.whiteBoard;
 
-        } else {
-            Board.atackSquares = (MagicBitBoards.KNIGHT_ATTACKS[arayPos] & ~Board.whiteBoard) & Board.kingCheckSquares;
-            Board.captureSquares = (Board.atackSquares & Board.blackBoard) & Board.kingCheckSquares;
+        if ((Board.checkSquares & (1L << arayPos)) != 0) {   // pinned : stays on the line of the king
+            moves &= MagicBitBoards.LINE[whiteKingPos][arayPos];
+        }
+        if (whiteIsInCheck) {
+            moves &= Board.kingCheckSquares;
         }
 
+        Board.atackSquares = moves;
+        Board.captureSquares = moves & Board.blackBoard;
     }
 
     public void WKMovement(int arayPos) {
@@ -429,7 +425,7 @@ public class MovementManager {
         long empty = ~Board.board;
 
         // 1. Captures
-        Board.captureSquares = Board.whiteBoard & MagicBitBoards.PAWN_ATTACKS[1][arayPos];
+        long captures = Board.whiteBoard & MagicBitBoards.PAWN_ATTACKS[1][arayPos];
 
         long singlePush = (pawnBB >>> 8) & empty;
 
@@ -438,93 +434,73 @@ public class MovementManager {
             doublePush = (pawnBB >>> 16) & empty;
         }
 
-        if (blackIsInCheck) {
-            long checkMask = Board.kingCheckSquares;
-            Board.captureSquares &= checkMask;
-            singlePush &= checkMask;
-            doublePush &= checkMask;
+        long moves = singlePush | doublePush | captures;
+
+        if ((Board.checkSquares & pawnBB) != 0) {   // pinned : stays on the line of the king
+            moves &= MagicBitBoards.LINE[blackKingPos][arayPos];
         }
-        if ((Board.checkSquares & (1L << arayPos)) == 0) {
-            Board.atackSquares = singlePush | doublePush | Board.captureSquares;
-            
-        } else {
-            Board.captureSquares = Board.whiteBoard & MagicBitBoards.PAWN_ATTACKS[1][arayPos]& Board.checkSquares;
-            Board.atackSquares = (singlePush | doublePush | Board.captureSquares) & Board.checkSquares;
+        if (blackIsInCheck) {
+            moves &= Board.kingCheckSquares;
         }
 
+        Board.atackSquares = moves;
+        Board.captureSquares = moves & Board.whiteBoard;
     }
 
     public void BBMouvement(int arayPos) {
-        long BB = MagicBitBoards.getBishopAttacks(arayPos, Board.board);
-        if (!blackIsInCheck) {
-            if ((Board.checkSquares & (1L << arayPos)) != 0) {
-                Board.atackSquares = (BB & ~Board.blackBoard)& Board.checkSquares;
-                Board.captureSquares = (Board.atackSquares & Board.whiteBoard)& Board.checkSquares;
-            } else {
-                Board.atackSquares = BB & ~Board.blackBoard;
-                Board.captureSquares = Board.atackSquares & Board.whiteBoard;
-            }
+        long moves = MagicBitBoards.getBishopAttacks(arayPos, Board.board) & ~Board.blackBoard;
 
-        } else {
-
-            Board.atackSquares = (BB & ~Board.blackBoard) & Board.kingCheckSquares;
-            Board.captureSquares = (Board.atackSquares & Board.whiteBoard) & Board.kingCheckSquares;
+        if ((Board.checkSquares & (1L << arayPos)) != 0) {   // pinned : stays on the line of the king
+            moves &= MagicBitBoards.LINE[blackKingPos][arayPos];
         }
+        if (blackIsInCheck) {
+            moves &= Board.kingCheckSquares;
+        }
+
+        Board.atackSquares = moves;
+        Board.captureSquares = moves & Board.whiteBoard;
     }
 
     public void BRMouvement(int arayPos) {
-        long RR = MagicBitBoards.getRookAttacks(arayPos, Board.board);
-        if (!blackIsInCheck) {
-            if ((Board.checkSquares & (1L << arayPos)) == 0) {
-                Board.atackSquares = RR & ~Board.blackBoard;
-                Board.captureSquares = Board.atackSquares & Board.whiteBoard;
-            } else {
-                Board.atackSquares = (RR & ~Board.blackBoard)& Board.checkSquares;
-                Board.captureSquares = (Board.atackSquares & Board.whiteBoard)& Board.checkSquares;
-            }
+        long moves = MagicBitBoards.getRookAttacks(arayPos, Board.board) & ~Board.blackBoard;
 
-        } else {
-
-            Board.atackSquares = (RR & ~Board.blackBoard) & Board.kingCheckSquares;
-            Board.captureSquares = (Board.atackSquares & Board.whiteBoard) & Board.kingCheckSquares;
+        if ((Board.checkSquares & (1L << arayPos)) != 0) {   // pinned : stays on the line of the king
+            moves &= MagicBitBoards.LINE[blackKingPos][arayPos];
         }
+        if (blackIsInCheck) {
+            moves &= Board.kingCheckSquares;
+        }
+
+        Board.atackSquares = moves;
+        Board.captureSquares = moves & Board.whiteBoard;
     }
 
     public void BQMouvement(int arayPos) {
+        long moves = MagicBitBoards.getQueenAttacks(arayPos, Board.board) & ~Board.blackBoard;
 
-        long RR = MagicBitBoards.getQueenAttacks(arayPos, Board.board);
-        if (!blackIsInCheck) {
-            if ((Board.checkSquares & (1L << arayPos)) == 0) {
-                Board.atackSquares = RR & ~Board.blackBoard;
-                Board.captureSquares = Board.atackSquares & Board.whiteBoard;
-            } else {
-                Board.atackSquares = (RR & ~Board.blackBoard)& Board.checkSquares;
-                Board.captureSquares = (Board.atackSquares & Board.whiteBoard)& Board.checkSquares;
-            }
-
-        } else {
-
-            Board.atackSquares = (RR & ~Board.blackBoard) & Board.kingCheckSquares;
-            Board.captureSquares = (Board.atackSquares & Board.whiteBoard) & Board.kingCheckSquares;
+        if ((Board.checkSquares & (1L << arayPos)) != 0) {   // pinned : stays on the line of the king
+            moves &= MagicBitBoards.LINE[blackKingPos][arayPos];
+        }
+        if (blackIsInCheck) {
+            moves &= Board.kingCheckSquares;
         }
 
+        Board.atackSquares = moves;
+        Board.captureSquares = moves & Board.whiteBoard;
     }
 
     public void BKNMovement(int arayPos) {
-        if (!blackIsInCheck) {
-            if ((Board.checkSquares & (1L << arayPos)) == 0) {
-                Board.atackSquares = MagicBitBoards.KNIGHT_ATTACKS[arayPos] & ~Board.blackBoard;
-                Board.captureSquares = Board.atackSquares & Board.whiteBoard;
-            } else {
-                Board.atackSquares = (MagicBitBoards.KNIGHT_ATTACKS[arayPos] & ~Board.blackBoard)& Board.checkSquares;
-                Board.captureSquares = (Board.atackSquares & Board.whiteBoard)& Board.checkSquares;
-            }
+        long moves = MagicBitBoards.KNIGHT_ATTACKS[arayPos] & ~Board.blackBoard;
 
-        } else {
-
-            Board.atackSquares = (MagicBitBoards.KNIGHT_ATTACKS[arayPos] & ~Board.blackBoard) & Board.kingCheckSquares;
-            Board.captureSquares = (Board.atackSquares & Board.whiteBoard) & Board.kingCheckSquares;
+        if ((Board.checkSquares & (1L << arayPos)) != 0) {   // pinned : stays on the line of the king
+            moves &= MagicBitBoards.LINE[blackKingPos][arayPos];
         }
+        if (blackIsInCheck) {
+            moves &= Board.kingCheckSquares;
+        }
+
+        Board.atackSquares = moves;
+        Board.captureSquares = moves & Board.whiteBoard;
     }
 
     public  void BKMovement(int arayPos){
@@ -620,138 +596,126 @@ public class MovementManager {
     // Check handlers 
 
     public  void checkWhiteCheck(int arayPos){
+        updateWhiteBoard();
+        updateBlackBoard();
         updateBoard();
         whiteIsInCheck = false;
-        long BB = (Board.blackBishops )& MagicBitBoards.getBishopAttacks(arayPos, Board.blackBoard);
-        if (BB != 0L){
+        Board.checkSquares = 0;
+        Board.kingCheckSquares = 0;
+        int checkers = 0;
+
+        // bishops and queen on the diagonals of the king
+        long BB = (Board.blackBishops | Board.blackQueen) & MagicBitBoards.getBishopAttacks(arayPos, Board.blackBoard);
+        while (BB != 0L){
             int point = Long.numberOfTrailingZeros(BB);
-            long CC = (MagicBitBoards.getBishopAttacks(arayPos, Board.blackBoard) & MagicBitBoards.getBishopAttacks(point, Board.whiteBoard))|BB;
-            if (CC ==(CC & ~ Board.whiteBoard)){
-                Board.kingCheckSquares = CC; //(Board.blackBishops | Board.blackQueen)& MagicBitBoards.getBishopAttacks(arayPos, Board.board)
+            // squares between the king and the attacker
+            long CC = MagicBitBoards.getBishopAttacks(arayPos, 1L << point) & MagicBitBoards.getBishopAttacks(point, 1L << arayPos);
+            long blockers = CC & Board.whiteBoard;
+            if (blockers == 0L){                      // nothing between : check
+                Board.kingCheckSquares |= CC | (1L << point);
                 whiteIsInCheck = true;
+                checkers++;
+            }else if (Long.bitCount(blockers) == 1){  // only one white piece between : it is pinned
+                Board.checkSquares |= CC;
             }
-            Board.checkSquares = CC ;
+            BB &= BB - 1;
         }
 
-        long RR = (Board.blackRoocks ) & MagicBitBoards.getRookAttacks(arayPos, Board.blackBoard) ;
-        if (RR != 0L){
-            
+        // rooks and queen on the rank and file of the king
+        long RR = (Board.blackRoocks | Board.blackQueen) & MagicBitBoards.getRookAttacks(arayPos, Board.blackBoard);
+        while (RR != 0L){
             int point = Long.numberOfTrailingZeros(RR);
-            long CC  = (MagicBitBoards.getRookAttacks(arayPos, Board.blackBoard) & MagicBitBoards.getRookAttacks(point, Board.whiteBoard))|RR;
-            if (CC == (CC & ~ Board.whiteBoard)){
-                Board.kingCheckSquares = CC ;//(Board.blackRoocks | Board.blackQueen) & MagicBitBoards.getRookAttacks(arayPos, Board.board)
+            long CC = MagicBitBoards.getRookAttacks(arayPos, 1L << point) & MagicBitBoards.getRookAttacks(point, 1L << arayPos);
+            long blockers = CC & Board.whiteBoard;
+            if (blockers == 0L){
+                Board.kingCheckSquares |= CC | (1L << point);
                 whiteIsInCheck = true;
+                checkers++;
+            }else if (Long.bitCount(blockers) == 1){
+                Board.checkSquares |= CC;
             }
-            Board.checkSquares = CC;
-        }
-
-        long QB = ( Board.blackQueen)& MagicBitBoards.getBishopAttacks(arayPos, Board.blackBoard);
-        if (QB != 0L){
-            int point = Long.numberOfTrailingZeros(QB);
-            long CC = (MagicBitBoards.getBishopAttacks(arayPos, Board.blackBoard) & MagicBitBoards.getBishopAttacks(point, Board.whiteBoard))|QB;
-            if (CC ==(CC & ~ Board.whiteBoard)){
-                Board.kingCheckSquares = CC;//(Board.blackBishops | Board.blackQueen)& MagicBitBoards.getBishopAttacks(arayPos, Board.board)
-                whiteIsInCheck = true;
-            }
-            Board.checkSquares = CC ;
-        }
-
-        long QR = ( Board.blackQueen) & MagicBitBoards.getRookAttacks(arayPos, Board.blackBoard) ;
-        if (QR != 0L){
-            
-            int point = Long.numberOfTrailingZeros(QR);
-            long CC  = (MagicBitBoards.getRookAttacks(arayPos, Board.blackBoard) & MagicBitBoards.getRookAttacks(point, Board.whiteBoard))|QR;
-            if (CC == (CC & ~ Board.whiteBoard)){
-                Board.kingCheckSquares = CC ;//(Board.blackRoocks | Board.blackQueen) & MagicBitBoards.getRookAttacks(arayPos, Board.board)
-                whiteIsInCheck = true;
-            }
-            Board.checkSquares = CC;
+            RR &= RR - 1;
         }
 
         long KK = Board.blackKnights & MagicBitBoards.KNIGHT_ATTACKS[arayPos];
         if (KK != 0L){
-            Board.kingCheckSquares =KK;
+            Board.kingCheckSquares |=KK;
             whiteIsInCheck = true;
-        }
-
-        long kk = Board.blackKing & MagicBitBoards.KING_ATTACKS[arayPos];
-        if (kk != 0L){
-            Board.kingCheckSquares =kk;
-            whiteIsInCheck = true;
+            checkers++;
         }
 
         long pp = Board.blackPawns & MagicBitBoards.PAWN_ATTACKS[0][arayPos];
         if (pp != 0L){
-            Board.kingCheckSquares = pp;
+            Board.kingCheckSquares |= pp;
             whiteIsInCheck = true;
+            checkers++;
+        }
+
+        // double check : only the king can move
+        if (checkers > 1){
+            Board.kingCheckSquares = 0;
         }
     }
 
     public  void checkBlackCheck(int arayPos){
+        updateWhiteBoard();
+        updateBlackBoard();
+        updateBoard();
         blackIsInCheck = false;
+        Board.checkSquares = 0;
+        Board.kingCheckSquares = 0;
+        int checkers = 0;
 
-        long BB = (Board.whiteBishops )& MagicBitBoards.getBishopAttacks(arayPos, Board.whiteBoard);
-        if (BB != 0L){
+        // bishops and queen on the diagonals of the king
+        long BB = (Board.whiteBishops | Board.whiteQueen) & MagicBitBoards.getBishopAttacks(arayPos, Board.whiteBoard);
+        while (BB != 0L){
             int point = Long.numberOfTrailingZeros(BB);
-            long CC =(MagicBitBoards.getBishopAttacks(arayPos, Board.whiteBoard) & MagicBitBoards.getBishopAttacks(point, Board.blackBoard))|BB;
-            if (CC == (CC & ~ Board.blackBoard) ){
+            // squares between the king and the attacker
+            long CC = MagicBitBoards.getBishopAttacks(arayPos, 1L << point) & MagicBitBoards.getBishopAttacks(point, 1L << arayPos);
+            long blockers = CC & Board.blackBoard;
+            if (blockers == 0L){                      // nothing between : check
+                Board.kingCheckSquares |= CC | (1L << point);
                 blackIsInCheck = true;
-                Board.kingCheckSquares =CC;
+                checkers++;
+            }else if (Long.bitCount(blockers) == 1){  // only one black piece between : it is pinned
+                Board.checkSquares |= CC;
             }
-            Board.checkSquares = CC;
-            
+            BB &= BB - 1;
         }
 
-        long RR = (Board.whiteRoocks)& MagicBitBoards.getRookAttacks(arayPos, Board.whiteBoard);
-        if (RR != 0L){
+        // rooks and queen on the rank and file of the king
+        long RR = (Board.whiteRoocks | Board.whiteQueen) & MagicBitBoards.getRookAttacks(arayPos, Board.whiteBoard);
+        while (RR != 0L){
             int point = Long.numberOfTrailingZeros(RR);
-            long CC = (MagicBitBoards.getRookAttacks(arayPos, Board.whiteBoard) & MagicBitBoards.getRookAttacks(point, Board.blackBoard))|RR;
-            if (CC == (CC & ~ Board.blackBoard) ){
+            long CC = MagicBitBoards.getRookAttacks(arayPos, 1L << point) & MagicBitBoards.getRookAttacks(point, 1L << arayPos);
+            long blockers = CC & Board.blackBoard;
+            if (blockers == 0L){
+                Board.kingCheckSquares |= CC | (1L << point);
                 blackIsInCheck = true;
-                Board.kingCheckSquares =CC;
+                checkers++;
+            }else if (Long.bitCount(blockers) == 1){
+                Board.checkSquares |= CC;
             }
-            Board.checkSquares = CC;
-        }
-
-        long QB = ( Board.whiteQueen)& MagicBitBoards.getBishopAttacks(arayPos, Board.whiteBoard);
-        if (QB != 0L){
-            int point = Long.numberOfTrailingZeros(QB);
-            long CC =(MagicBitBoards.getBishopAttacks(arayPos, Board.whiteBoard) & MagicBitBoards.getBishopAttacks(point, Board.blackBoard))|QB;
-            if (CC == (CC & ~ Board.blackBoard) ){
-                blackIsInCheck = true;
-                Board.kingCheckSquares =CC;
-            }
-            Board.checkSquares = CC;
-            
-        }
-
-        long QR = (Board.whiteRoocks | Board.whiteQueen)& MagicBitBoards.getRookAttacks(arayPos, Board.whiteBoard);
-        if (QR != 0L){
-            int point = Long.numberOfTrailingZeros(QR);
-            long CC = (MagicBitBoards.getRookAttacks(arayPos, Board.whiteBoard) & MagicBitBoards.getRookAttacks(point, Board.blackBoard))|QR;
-            if (CC == (CC & ~ Board.blackBoard) ){
-                blackIsInCheck = true;
-                Board.kingCheckSquares = CC;
-            }
-            Board.checkSquares = CC;
+            RR &= RR - 1;
         }
 
         long KK = Board.whiteKnights & MagicBitBoards.KNIGHT_ATTACKS[arayPos];
         if (KK != 0L){
-            Board.kingCheckSquares = KK ;
+            Board.kingCheckSquares |=KK;
             blackIsInCheck = true;
-        }
-
-        long kk = Board.whiteKing & MagicBitBoards.KING_ATTACKS[arayPos];
-        if (kk != 0L){
-            Board.kingCheckSquares =kk;
-            blackIsInCheck = true;
+            checkers++;
         }
 
         long pp = Board.whitePawns & MagicBitBoards.PAWN_ATTACKS[1][arayPos];
         if (pp != 0L){
-            Board.kingCheckSquares = pp;
+            Board.kingCheckSquares |= pp;
             blackIsInCheck = true;
+            checkers++;
+        }
+
+        // double check : only the king can move
+        if (checkers > 1){
+            Board.kingCheckSquares = 0;
         }
     }
 
@@ -906,6 +870,9 @@ public class MovementManager {
         updateWhiteBoard();
         updateBlackBoard();
 
+        // a legal move always gets out of check
+        if (turn) whiteIsInCheck = false; else blackIsInCheck = false;
+
         if (turn == true){
             checkBlackCheck(blackKingPos);
             
@@ -925,7 +892,7 @@ public class MovementManager {
         }
 
 
-        if (count >= 50){
+        if (count >= 100){
             gameFinished = true;
         }
 
@@ -969,6 +936,9 @@ public class MovementManager {
         updateWhiteBoard();
         updateBlackBoard();
 
+        // a legal move always gets out of check
+        if (turn) whiteIsInCheck = false; else blackIsInCheck = false;
+
         if (turn == true){
             checkBlackCheck(blackKingPos);
             
@@ -987,7 +957,7 @@ public class MovementManager {
         }
 
 
-        if (count >= 50){
+        if (count >= 100){
             gameFinished = true;
         }
 
@@ -1012,23 +982,30 @@ public class MovementManager {
 
 
     public  void checkWhiteCastling(){
-        long right = 6L;
-        if ((Board.whiteRoocks & 1L ) != 0 && !checkIfSquareisUsed(1) && !checkIfSquareisUsed(2) && !WhiteRightRookHasBeenMoved && (right & Board.allAtackSquares)==0L) {
+        // king already moved or in check : no castling
+        if (WhiteKingHasBeenMoved || (Board.BlackAtackSquares & Board.whiteKing) != 0){
+            return;
+        }
+        long right = 6L;   // squares 1 and 2 : empty and not attacked
+        if ((Board.whiteRoocks & 1L ) != 0 && !checkIfSquareisUsed(1) && !checkIfSquareisUsed(2) && !WhiteRightRookHasBeenMoved && (right & Board.BlackAtackSquares)==0L) {
             Board.atackSquares |= (1L << 1);
         }
-        long left = 112L;
+        long left = 48L;   // squares 4 and 5 : the king goes through them (6 only has to be empty)
         if (((Board.whiteRoocks >>> 7) & 1L) != 0 && !checkIfSquareisUsed(6) && !checkIfSquareisUsed(5) && !checkIfSquareisUsed(4) && !WhiteLeftRookHasBeenMoved && (left & Board.BlackAtackSquares)==0L) {
             Board.atackSquares |= (1L << 5);
         }
     }
      
-    public  void checkBlackCastling(){      
-        long left = (1L << 58) | (1L << 57);
-        if (((Board.blackRoocks >>> 56) & 1L) != 0 && !checkIfSquareisUsed(57) && !checkIfSquareisUsed(58)&& !BlackLeftRookHasBeenMoved && (left & Board.allAtackSquares)==0L ) {
+    public  void checkBlackCastling(){
+        if (blackKingHasBeenMoved || (Board.whiteAtackSquares & Board.blackKing) != 0){
+            return;
+        }
+        long right = (1L << 58) | (1L << 57);
+        if (((Board.blackRoocks >>> 56) & 1L) != 0 && !checkIfSquareisUsed(57) && !checkIfSquareisUsed(58)&& !BlackRightRookHasBeenMoved && (right & Board.whiteAtackSquares)==0L ) {
             Board.atackSquares |= (1L << 57);
         }
-        long right = (1L << 62) | (1L << 61) | (1L << 60);
-        if (((Board.blackRoocks >>> 63) & 1L) != 0 && !checkIfSquareisUsed(62) && !checkIfSquareisUsed(61) && !checkIfSquareisUsed(60) && !BlackRightRookHasBeenMoved && (right & Board.whiteAtackSquares)==0L) {
+        long left = (1L << 61) | (1L << 60);
+        if (((Board.blackRoocks >>> 63) & 1L) != 0 && !checkIfSquareisUsed(62) && !checkIfSquareisUsed(61) && !checkIfSquareisUsed(60) && !BlackLeftRookHasBeenMoved && (left & Board.whiteAtackSquares)==0L) {
             Board.atackSquares |= (1L << 61);
         }
     }
@@ -1036,6 +1013,7 @@ public class MovementManager {
     // state handlers
 
     public record State(
+            int historyCount,
             int pieceMoved,
             int pieceMovedPos,
             int SpieceMoved,
@@ -1069,8 +1047,9 @@ public class MovementManager {
 
     private  State savedState;
 
-    public  State captureState() {
+    public State captureState() {
         return new State(
+                historyCount,
                 pieceMoved,
                 pieceMovedPos,
                 SpieceMoved,
@@ -1111,6 +1090,7 @@ public class MovementManager {
             return;
         }
 
+        historyCount = state.historyCount();
         pieceMoved = state.pieceMoved();
         pieceMovedPos = state.pieceMovedPos();
         SpieceMoved = state.SpieceMoved();
@@ -1152,6 +1132,16 @@ public class MovementManager {
 
     public  void resetState() {
         resetState(savedState);
+    }
+
+    public  boolean isRepetition(){
+        if (historyCount < 5) return false;
+        long key = history[historyCount - 1];
+        int start = Math.max(0, historyCount - 1 - count);
+        for (int i = historyCount - 3; i >= start; i -= 2){
+            if (history[i] == key) return true;
+        }
+        return false;
     }
 
 }
